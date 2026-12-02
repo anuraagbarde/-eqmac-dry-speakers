@@ -5,6 +5,7 @@ import CoreAudio
 import AVFoundation
 import Foundation
 import AudioToolbox
+import AppKit
 
 let exportUID = "EQMOutputExport", captureUID = "EQMOutputCapture", speakerUID = "BuiltInSpeakerDevice"
 let sys = AudioObjectID(kAudioObjectSystemObject)
@@ -72,7 +73,7 @@ func followedGain(_ capture: AudioObjectID) -> Float {
 }
 func configuredDelayMs() -> Double {
     let v = UserDefaults.standard.double(forKey: "delayMs")
-    return v > 0 ? min(max(v, 2), 500) : 10
+    return v > 0 ? min(max(v, 1), 500) : 10
 }
 
 final class Bridge {
@@ -82,10 +83,10 @@ final class Bridge {
     init?(inDev: AudioObjectID, outDev: AudioObjectID, sr: Double) {
         self.inDev = inDev; self.outDev = outDev
         let ring = self.ring, mask = ring.cap - 1
-        // Small IO buffers on both sides: each 512-frame buffer costs ~11 ms of delay, and the
+        // Small IO buffers on both sides: each buffer costs its length in delay (32 frames = 0.7 ms, 512 = 11 ms), and the
         // speakers must not lag the eqMac -> headphone path. (Per-process setting in CoreAudio.)
         for d in [inDev, outDev] {
-            var a = addr(kAudioDevicePropertyBufferFrameSize); var n: UInt32 = 128
+            var a = addr(kAudioDevicePropertyBufferFrameSize); var n: UInt32 = 32
             AudioObjectSetPropertyData(d, &a, 0, nil, 4, &n)
         }
         var e = AudioDeviceCreateIOProcIDWithBlock(&inProc, inDev, nil) { _, inData, _, _, _ in
@@ -191,15 +192,68 @@ func tick() {
     }
 }
 
+// Menu bar control: a slider for the speaker delay. Writes the same delayMs default as
+//   defaults write local.dryspeakers delayMs -float 40
+// and applies it at once (the audio drops out for a moment while it re-aligns).
+@MainActor final class MenuControl: NSObject {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let label = NSTextField(labelWithString: "")
+    let status = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let slider = NSSlider(value: 10, minValue: 1, maxValue: 200, target: nil, action: nil)
+    override init() {
+        super.init()
+        item.button?.image = NSImage(systemSymbolName: "hifispeaker.2", accessibilityDescription: "DrySpeakers")
+        let v = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 60))
+        label.frame = NSRect(x: 16, y: 34, width: 250, height: 18)
+        let minus = NSButton(title: "\u{2212}", target: self, action: #selector(step(_:))); minus.tag = -1
+        let plus = NSButton(title: "+", target: self, action: #selector(step(_:))); plus.tag = 1
+        minus.frame = NSRect(x: 10, y: 4, width: 32, height: 26); plus.frame = NSRect(x: 238, y: 4, width: 32, height: 26)
+        slider.frame = NSRect(x: 46, y: 6, width: 188, height: 22)
+        slider.target = self; slider.action = #selector(slid); slider.isContinuous = true
+        for s in [label, minus, slider, plus] { v.addSubview(s) }
+        let menu = NSMenu()
+        let row = NSMenuItem(); row.view = v
+        menu.addItem(row); menu.addItem(.separator()); menu.addItem(status)
+        let reset = NSMenuItem(title: "Reset to 10 ms", action: #selector(resetDelay), keyEquivalent: ""); reset.target = self
+        menu.addItem(reset)
+        item.menu = menu
+        refresh()
+    }
+    func set(_ ms: Double) {
+        let v = min(max(ms.rounded(), 1), 200)
+        UserDefaults.standard.set(v, forKey: "delayMs")
+        if let b = bridge { targetFrames = v * rate(b.inDev) / 1000 }      // apply now, not on the next tick
+        refresh()
+    }
+    @objc func slid() { set(slider.doubleValue) }
+    @objc func step(_ b: NSButton) { set(configuredDelayMs().rounded() + Double(b.tag)) }
+    @objc func resetDelay() { set(10) }
+    func refresh() {
+        let ms = configuredDelayMs()
+        label.stringValue = String(format: "Speaker delay: %.0f ms  (higher = later)", ms)
+        slider.doubleValue = ms
+        if let b = bridge {
+            // Smoothed buffer level: sits at the set delay when drift correction is holding.
+            status.title = String(format: "Running, buffer at %.1f ms", b.ring.smooth / rate(b.inDev) * 1000)
+        } else { status.title = "Idle (eqMac is not playing to the headphone jack)" }
+    }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let menuControl = MainActor.assumeIsolated { MenuControl() }
+func every(_ s: Double, _ f: @escaping () -> Void) {
+    // Common modes, so the timers keep firing while the menu is open.
+    RunLoop.main.add(Timer(timeInterval: s, repeats: true) { _ in f() }, forMode: .common)
+}
 AVCaptureDevice.requestAccess(for: .audio) { ok in
     log("audio input access: \(ok)")
     DispatchQueue.main.async {
         tick()
-        Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in tick() }
-        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
-            if bridge != nil, captureDev != 0 { gainTarget = followedGain(captureDev) }
-        }
+        every(1.0) { tick() }
+        every(0.1) { if bridge != nil, captureDev != 0 { gainTarget = followedGain(captureDev) } }
+        every(0.5) { MainActor.assumeIsolated { menuControl.refresh() } }
     }
 }
 signal(SIGTERM) { _ in exit(0) }
-RunLoop.main.run()
+app.run()

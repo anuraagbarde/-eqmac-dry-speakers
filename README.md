@@ -44,9 +44,10 @@ Otherwise the helper is idle and holds no audio device open. The 5 s idle stop i
 
 - **Problem found on day one:** the Mac speakers lagged the Katana by ~30 ms (audible echo), and the first helper let that lag wander.
 - **Fix 1, fixed delay:** the helper resamples by up to ±0.3% (4-point Hermite) to hold its buffer at a set level, so the delay no longer wanders or clicks.
-- **Fix 2, less buffering:** the helper asks CoreAudio for 128-frame IO buffers on both devices (was 512; each 512-frame buffer cost ~11 ms).
+- **Fix 2, less buffering:** the helper asks CoreAudio for 32-frame IO buffers on both devices (was 512, then 128; each 512-frame buffer cost ~11 ms).
 - **Fix 3, adjustable delay:** `delayMs` (default 10) is the helper's cushion. Change it live, no restart:
-  - `defaults write local.dryspeakers delayMs -float 15` (range 2–500; `defaults delete local.dryspeakers delayMs` returns to 10).
+  - Menu bar: the DrySpeakers speaker icon has a slider (1–200 ms), − / + buttons for 1 ms steps, and a live buffer reading.
+  - `defaults write local.dryspeakers delayMs -float 15` (range 1–500; `defaults delete local.dryspeakers delayMs` returns to 10).
   - Raise it if the speakers are early or crackle; lower it if they are late.
 - **Measured on 2026-12-02** (sound arriving at the Mac's microphone, relative to eqMac Export, `tools/sync.swift`):
 
@@ -54,7 +55,11 @@ Otherwise the helper is idle and holds no audio device open. The 5 s idle stop i
 |---|---|
 | Katana via eqMac | 60.5–69 ms, mostly 61–64 (wanders a few ms by itself) |
 | Mac speakers, drift-corrected helper before the buffer change (`delayMs` 25, 512-frame buffers) | 96 ms |
-| Mac speakers, current helper (`delayMs` 10, 128-frame buffers) | 64 ms |
+| Mac speakers, drift-corrected helper with 128-frame buffers (`delayMs` 10) | 64 ms |
+| Mac speakers, current helper (32-frame buffers) | not measured yet |
+
+- **Current helper, by calculation only:** the three 128-frame stages (6 ms less in total) became 32-frame stages, so expect ~58 ms at `delayMs` 10 and ~49 ms at the 1 ms minimum.
+- **Floor:** the speakers cannot go earlier than the 1 ms minimum; the device itself reports ~3 ms (latency + safety offset) that the helper cannot remove.
 
 - **How to re-measure:** §6.5.
 
@@ -143,6 +148,9 @@ Two outside pieces the setup depends on. Neither is captured here.
 
 - **Timing:** aligned to within a few ms (§2.4). The Katana path itself wanders ~±4 ms inside eqMac, which the helper cannot remove.
   - The numbers depend on eqMac's own latency; re-measure after an eqMac update or an EQ type change (§6.5).
+- **Speakers still late at the 1 ms minimum:** not fixable on the speaker side. The idea on the table (not built) is to delay the Katana instead:
+  - eqMac would play into BlackHole 16ch, and the helper would copy BlackHole to the headphone jack with its own delay slider.
+  - Costs: the Katana gets at least ~4 ms later, BlackHole 16ch is tied up, and it is unknown whether the volume keys would still set the Katana level.
 - **Volume keys:** the helper follows eqMac's volume and mute, so the keys move both outputs (§2.5). The gain curve (volume squared) is a guess at matching the Katana's curve; the balance may shift slightly across the range.
 - **Sleep / lid close / reboot:** not tested.
 - **eqMac issue #1004 (open):** the driver can crash if eqMac Export is being recorded during silence and playback then starts.
@@ -192,7 +200,7 @@ pmset -g assertions | grep -i audio                 # which devices are held ope
 | Mac speakers silent, eqMac on | Helper not running, or microphone permission revoked | `pgrep`, log line "audio input access: false", System Settings → Privacy → Microphone |
 | Doubled / phasey sound on speakers | Two helper copies, or eqMac itself is also outputting to the speakers | `pgrep -x DrySpeakers \| wc -l` |
 | Constant echo between Katana and speakers | Delay mismatch | Re-measure (§6.5), adjust `delayMs` (§2.4) |
-| Crackle on the Mac speakers | `delayMs` too small for the 128-frame buffers | Raise `delayMs` a few ms |
+| Crackle on the Mac speakers | `delayMs` too small for the 32-frame buffers | Raise `delayMs` a few ms |
 | Everything silent, eqMac on (before the volume-follow change: Katana silent, speakers still playing) | eqMac muted (setting its volume to 0 mutes it and raising the volume does not unmute) | `osascript -e 'get volume settings'`; fix with `osascript -e 'set volume without output muted'` |
 | Mac speakers seem off, helper running and log says "started" | Speaker slider very low (found at 9% on 2026-12-02, cause unknown) | `au list` volume column; raise it in Audio MIDI Setup |
 | Speakers too loud / quiet against the Katana | Speaker slider in Audio MIDI Setup is the balance (§2.5) | `au list` volume column |
@@ -235,3 +243,5 @@ m; m
 5. **Echo reported:** measured Katana ~65 ms vs speakers 96 ms. Helper rewritten with real drift correction, 128-frame buffers and `delayMs`; now ~64 ms on both (§2.4).
 6. **Side effect fixed:** a volume-to-zero test left eqMac muted, which silenced the Katana; unmuted (§6.3).
 7. **Volume keys:** helper changed to follow eqMac's volume and mute (§2.5). Speaker slider found at 9% (cause unknown), now 85% as the balance.
+8. **Menu bar slider:** echo still heard, so the helper got a menu bar icon with a delay slider, − / + buttons and a live buffer reading (§2.4).
+9. **Lower floor:** slider was at its 2 ms minimum and the speakers still seemed late. IO buffers cut from 128 to 32 frames and the minimum lowered to 1 ms; not re-measured. Delaying the Katana via BlackHole discussed, not built (§4).

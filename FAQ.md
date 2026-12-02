@@ -53,7 +53,9 @@ How the setup works, what is installed and how to debug it are in [README.md](RE
 
 ### I hear an echo between the Katana and the Mac speakers.
 - The two paths were measured and lined up to within a few ms on 2026-12-02.
-- If an echo comes back, nudge the speaker delay: `defaults write local.dryspeakers delayMs -float 15` (default 10; higher = speakers later). It applies within a second.
+- If an echo comes back, nudge the speaker delay with the slider under the DrySpeakers icon in the menu bar, or: `defaults write local.dryspeakers delayMs -float 15` (default 10; higher = speakers later). It applies within a second.
+- The slider stops at 1 ms. If the speakers are still late there, the speaker side is out of room; the option left is delaying the Katana (README §4).
+- Crackle on the speakers after lowering the slider: raise it a millisecond or two.
 - To measure instead of guessing, see README §6.5.
 
 ### Everything went silent although eqMac is on.
