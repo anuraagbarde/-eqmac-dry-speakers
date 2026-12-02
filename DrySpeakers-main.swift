@@ -170,7 +170,9 @@ func tick() {
     // Run only when eqMac is the system output AND is feeding the headphone jack (not AirPods etc.).
     var want = false
     var exp: AudioObjectID = 0, spk: AudioObjectID = 0
-    if let e = byUID(exportUID), let c = byUID(captureUID), let s = byUID(speakerUID),
+    // "Pause speakers" in the menu: no bridge, so nothing is read from eqMac Export.
+    if !UserDefaults.standard.bool(forKey: "paused"),
+       let e = byUID(exportUID), let c = byUID(captureUID), let s = byUID(speakerUID),
        defaultOutput() == c, str(c, kAudioObjectPropertyName).hasPrefix("External Headphones") {
         // Only bridge while some app is actually playing into eqMac (plus 5 s tail),
         // so the helper never keeps audio devices (or the Mac) awake on its own.
@@ -199,6 +201,7 @@ func tick() {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let label = NSTextField(labelWithString: "")
     let status = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let pause = NSMenuItem(title: "Pause speakers", action: #selector(togglePause), keyEquivalent: "")
     let slider = NSSlider(value: 10, minValue: 1, maxValue: 200, target: nil, action: nil)
     override init() {
         super.init()
@@ -216,6 +219,7 @@ func tick() {
         menu.addItem(row); menu.addItem(.separator()); menu.addItem(status)
         let reset = NSMenuItem(title: "Reset to 10 ms", action: #selector(resetDelay), keyEquivalent: ""); reset.target = self
         menu.addItem(reset)
+        pause.target = self; menu.addItem(pause)
         item.menu = menu
         refresh()
     }
@@ -228,11 +232,18 @@ func tick() {
     @objc func slid() { set(slider.doubleValue) }
     @objc func step(_ b: NSButton) { set(configuredDelayMs().rounded() + Double(b.tag)) }
     @objc func resetDelay() { set(10) }
+    @objc func togglePause() {
+        UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: "paused"), forKey: "paused")
+        tick(); refresh()
+    }
     func refresh() {
         let ms = configuredDelayMs()
         label.stringValue = String(format: "Speaker delay: %.0f ms  (higher = later)", ms)
         slider.doubleValue = ms
-        if let b = bridge {
+        let paused = UserDefaults.standard.bool(forKey: "paused")
+        pause.state = paused ? .on : .off
+        item.button?.image = NSImage(systemSymbolName: paused ? "speaker.slash" : "hifispeaker.2", accessibilityDescription: "DrySpeakers")
+        if paused { status.title = "Paused (not reading any audio)" } else if let b = bridge {
             // Smoothed buffer level: sits at the set delay when drift correction is holding.
             status.title = String(format: "Running, buffer at %.1f ms", b.ring.smooth / rate(b.inDev) * 1000)
         } else { status.title = "Idle (eqMac is not playing to the headphone jack)" }

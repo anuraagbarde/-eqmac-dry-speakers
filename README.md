@@ -37,8 +37,17 @@ All of these must be true (checked once per second):
 - The system output is eqMac's virtual device (UID `EQMOutputCapture`), i.e. eqMac is on.
 - That device's name starts with "External Headphones", i.e. eqMac is feeding the jack.
 - Some app is playing into eqMac, or stopped less than 5 s ago.
+- "Pause speakers" in the DrySpeakers menu is not ticked.
 
 Otherwise the helper is idle and holds no audio device open. The 5 s idle stop is confirmed in the log ("stopped" / "started" around pauses).
+
+### 2.3.1 Microphone indicator and pausing
+
+- **Why the orange dot shows:** eqMac Export is an input device, and macOS counts reading any input device as microphone use. The helper never opens the real microphone.
+- **Access cannot be turned off:** without microphone permission macOS feeds the helper silence, so the Mac speakers go quiet.
+- **Pause speakers (menu bar icon):** stops the helper reading anything and silences the Mac speakers until unticked. The icon changes to a crossed-out speaker.
+  - Sticks across restarts; same as `defaults write local.dryspeakers paused -bool true`.
+  - eqMac probably shows the same indicator by itself while it runs (not checked).
 
 ### 2.4 Keeping the two outputs in time
 
@@ -148,9 +157,7 @@ Two outside pieces the setup depends on. Neither is captured here.
 
 - **Timing:** aligned to within a few ms (§2.4). The Katana path itself wanders ~±4 ms inside eqMac, which the helper cannot remove.
   - The numbers depend on eqMac's own latency; re-measure after an eqMac update or an EQ type change (§6.5).
-- **Speakers still late at the 1 ms minimum:** not fixable on the speaker side. The idea on the table (not built) is to delay the Katana instead:
-  - eqMac would play into BlackHole 16ch, and the helper would copy BlackHole to the headphone jack with its own delay slider.
-  - Costs: the Katana gets at least ~4 ms later, BlackHole 16ch is tied up, and it is unknown whether the volume keys would still set the Katana level.
+- **Speakers still late at the 1 ms minimum:** not fixable on the speaker side. Delaying the Katana instead is designed but deferred (§8).
 - **Volume keys:** the helper follows eqMac's volume and mute, so the keys move both outputs (§2.5). The gain curve (volume squared) is a guess at matching the Katana's curve; the balance may shift slightly across the range.
 - **Sleep / lid close / reboot:** not tested.
 - **eqMac issue #1004 (open):** the driver can crash if eqMac Export is being recorded during silence and playback then starts.
@@ -244,4 +251,49 @@ m; m
 6. **Side effect fixed:** a volume-to-zero test left eqMac muted, which silenced the Katana; unmuted (§6.3).
 7. **Volume keys:** helper changed to follow eqMac's volume and mute (§2.5). Speaker slider found at 9% (cause unknown), now 85% as the balance.
 8. **Menu bar slider:** echo still heard, so the helper got a menu bar icon with a delay slider, − / + buttons and a live buffer reading (§2.4).
-9. **Lower floor:** slider was at its 2 ms minimum and the speakers still seemed late. IO buffers cut from 128 to 32 frames and the minimum lowered to 1 ms; not re-measured. Delaying the Katana via BlackHole discussed, not built (§4).
+9. **Lower floor:** slider was at its 2 ms minimum and the speakers still seemed late. IO buffers cut from 128 to 32 frames and the minimum lowered to 1 ms; not re-measured. Delaying the Katana via BlackHole discussed, not built (§8).
+10. **Katana delay deferred:** decided not to build it for now; design kept in §8.
+11. **Pause toggle:** "Pause speakers" added to the menu, after questions about the microphone indicator (§2.3.1).
+
+## 8. Deferred: delaying the Katana path
+
+Decided on 2026-12-02 not to build this for now. Kept here so it can be picked up later.
+
+### 8.1 Why it would be needed
+
+- **Speaker floor:** the speaker delay cannot go below the 1 ms minimum (§2.4), so the speakers can never be made earlier than that.
+- **"Negative delay":** the only way to put the speakers ahead is to make the Katana later.
+- **Blocker today:** eqMac plays the EQ'd sound straight to the headphone jack, so nothing sits in that path to delay it.
+
+### 8.2 Design
+
+```
+apps ──> eqMac virtual device
+              ├─> eqMac app: EQ ──> BlackHole 16ch ──> helper (Katana delay) ──> External Headphones (jack → Katana)
+              └─> eqMac Export (dry) ──> helper (speaker delay) ──> MacBook Pro Speakers
+```
+
+- **eqMac output:** changed from External Headphones to BlackHole 16ch (already installed).
+- **Helper:** a second bridge, BlackHole → `BuiltInHeadphoneOutputDevice`, reusing the same ring buffer and drift correction.
+- **Menu:** a second slider, "Katana delay", next to "Speaker delay"; either side can then be pushed later.
+- **When it runs (§2.3):** the check for "eqMac is feeding the jack" would become "eqMac is feeding BlackHole and headphones are plugged in".
+
+### 8.3 Alternatives
+
+- **A. Katana via BlackHole (above):**
+  - Pro: full control of both delays, no new software.
+  - Con: every sound to the Katana gets at least ~4 ms later; BlackHole 16ch is tied up.
+- **B. Leave as is:**
+  - Pro: nothing to build, Katana path stays as short as eqMac allows.
+  - Con: speakers cannot be moved earlier than the 1 ms floor.
+- **C. Do the EQ in the helper and drop eqMac:**
+  - Pro: one app owns both paths, lowest possible delay on each.
+  - Con: a rewrite, and loses eqMac's EQ interface and presets.
+- **Recommendation:** B for now (current decision). Move to A only if a measurement (§6.5) shows the speakers late at the 1 ms minimum.
+
+### 8.4 Open questions before building A
+
+- **Volume keys:** eqMac would be setting BlackHole's volume. Unknown whether that still sets the Katana level; if not, the helper applies the volume itself, as it does for the speakers (§2.5).
+- **eqMac auto-switching:** unknown whether eqMac moves its output back to External Headphones when the jack is plugged in.
+- **Sample rate:** BlackHole and the jack must run at the same rate; the helper would set it, as it does for the speakers.
+- **BlackHole in use elsewhere:** any recording or capture setup that uses BlackHole 16ch would clash.

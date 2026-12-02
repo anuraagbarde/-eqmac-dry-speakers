@@ -83,3 +83,8 @@ How the setup works, what is installed and how to debug it are in [README.md](RE
 
 ### How do I turn the helper off for good?
 - Run the three commands in README §3.3.
+
+### Why does macOS say DrySpeakers is using the microphone?
+- It reads eqMac Export, a copy of your system audio. macOS treats any input device as a microphone; the real mic is never opened.
+- The permission is required: without it the Mac speakers go silent.
+- To stop it reading anything for a while, tick "Pause speakers" under the DrySpeakers menu bar icon (README §2.3.1).
